@@ -1,4 +1,5 @@
 #include "pumpy.h"
+#include "youtube.h"
 #include <SDL.h>
 #include <stdio.h>
 #include <string.h>
@@ -398,6 +399,16 @@ bool Input_ProcessEvent(void* evp) {
 
     switch (ev->type) {
     case SDL_KEYDOWN:
+        if (YT_MenuIsActive() && !Debug_ConsoleIsActive()) {
+            int vk = Input_VKFromEvent(ev);
+            bool ctrl = (ev->key.keysym.mod & KMOD_CTRL) != 0;
+            bool altEnterEv = (ev->key.keysym.mod & KMOD_ALT) &&
+                              (ev->key.keysym.scancode == SDL_SCANCODE_RETURN ||
+                               ev->key.keysym.scancode == SDL_SCANCODE_KP_ENTER);
+            if (!altEnterEv && vk != VK_OEM_3)
+                YT_MenuKeyEvent(0, vk, ctrl);
+            break;
+        }
         if (!ev->key.repeat) {
             if (!g_keysLoaded) Input_LoadKeyConfig();
             SDL_Scancode sc = ev->key.keysym.scancode;
@@ -481,6 +492,8 @@ bool Input_ProcessEvent(void* evp) {
     case SDL_TEXTINPUT:
         if (Debug_ConsoleIsActive() && ev->text.text[0]) {
             Debug_ConsoleKeyHandler((unsigned char)ev->text.text[0], 0);
+        } else if (YT_MenuIsActive() && ev->text.text[0]) {
+            YT_MenuKeyEvent((unsigned char)ev->text.text[0], 0, false);
         }
         break;
     default:
