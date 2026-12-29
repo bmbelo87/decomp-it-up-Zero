@@ -1,6 +1,7 @@
 #include "pumpy.h"
 #include "bga.h"
 #include "movie.h"
+#include "youtube.h"
 
 static int g_resultFrame;
 /* Este static escondia o g_fontTexId global (font.c:103, declarado extern em
@@ -562,6 +563,24 @@ void Result_Enter(void) {
 }
 
 void Result_Update(float dt) {
+    if (YT_IsSessionActive()) {
+        (void)dt;
+        if (g_game.state == STATE_DANCE_GRADE_ENTER) {
+            g_resultFrame = 0;
+            Game_ChangeState(STATE_DANCE_GRADE_DISPLAY);
+            return;
+        }
+        if (g_game.state != STATE_DANCE_GRADE_DISPLAY) return;
+        g_resultFrame++;
+        if (g_resultFrame > 15 && (Input_IsKeyHit(VK_RETURN) || Input_IsKeyHit(VK_ESCAPE) ||
+                                   Input_IsKeyHit(VK_SPACE) || Input_IsPadHit(0, PAD_C))) {
+            BGM_Stop();
+            Resource_ClearBGA();
+            YT_EndSession();
+            YT_MenuEnter();
+        }
+        return;
+    }
     if (ZeroMs_InProgress()) { ZeroMs_ResultUpdate(dt); return; }
     if (g_exceedSongIds) {
         if (g_game.state == STATE_DANCE_GRADE_ENTER) {
@@ -631,6 +650,57 @@ void Result_Update(float dt) {
 }
 
 void Result_Render(void) {
+    if (YT_IsSessionActive()) {
+        static const char* const k_ranks[6] = { "S", "A", "B", "C", "D", "F" };
+        static const float k_rc[6][3] = {
+            { 1.0f, 0.9f, 0.2f }, { 0.3f, 0.95f, 1.0f }, { 0.4f, 1.0f, 0.45f },
+            { 1.0f, 0.8f, 0.3f }, { 1.0f, 0.55f, 0.3f }, { 1.0f, 0.3f, 0.3f }
+        };
+        Font_Init();
+        glDisable(GL_TEXTURE_2D);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        Render_Rect(0, 0, 640, 480, 14, 18, 32, 255);
+        Render_Rect(0, 0, 640, 46, 26, 20, 44, 255);
+        Render_Rect(0, 45, 640, 2, 235, 55, 75, 255);
+        Font_DrawStringCentered(320, 14, "DANCE GRADE - YOUTUBE MODE", 1.0f, 0.9f, 0.35f, 1.0f);
+        char titleCut[64];
+        strncpy(titleCut, YT_GetSessionTitle(), 63);
+        titleCut[63] = '\0';
+        Font_DrawStringCentered(320, 62, titleCut, 1.0f, 1.0f, 1.0f, 1.0f);
+        Font_DrawStringCentered(320, 82, YT_GetSessionStepBadge(), 0.55f, 0.85f, 1.0f, 1.0f);
+
+        int g = (g_gradeP1 >= 0 && g_gradeP1 <= 5) ? g_gradeP1 : 5;
+        Render_Rect(72, 118, 200, 200, 24, 30, 50, 255);
+        Render_RectOutline(72, 118, 200, 200, 220, 190, 80, 255);
+        Font_DrawStringCenteredScaled(172, 152, k_ranks[g], k_rc[g][0], k_rc[g][1], k_rc[g][2], 1.0f, 8.0f);
+
+        char line[96];
+        int y = 122;
+        snprintf(line, sizeof(line), "PERFECT : %d", g_game.stats.perfectCount[0]);
+        Font_DrawString(312, y, line, 0.6f, 1.0f, 1.0f, 1.0f); y += 26;
+        snprintf(line, sizeof(line), "GREAT   : %d", g_game.stats.greatCount[0]);
+        Font_DrawString(312, y, line, 0.55f, 1.0f, 0.6f, 1.0f); y += 26;
+        snprintf(line, sizeof(line), "GOOD    : %d", g_game.stats.goodCount[0]);
+        Font_DrawString(312, y, line, 1.0f, 0.95f, 0.35f, 1.0f); y += 26;
+        snprintf(line, sizeof(line), "BAD     : %d", g_game.stats.badCount[0]);
+        Font_DrawString(312, y, line, 1.0f, 0.5f, 0.4f, 1.0f); y += 26;
+        snprintf(line, sizeof(line), "MISS    : %d", g_game.stats.missCount[0]);
+        Font_DrawString(312, y, line, 1.0f, 0.35f, 0.85f, 1.0f); y += 30;
+        snprintf(line, sizeof(line), "MAX COMBO : %u", g_game.stats.maxCombo[0]);
+        Font_DrawString(312, y, line, 1.0f, 1.0f, 1.0f, 1.0f); y += 26;
+        snprintf(line, sizeof(line), "SCORE     : %u", g_game.stats.score[0]);
+        Font_DrawString(312, y, line, 1.0f, 0.9f, 0.3f, 1.0f);
+
+        const YTStepResult* sr = YT_GetSessionStepResult();
+        if (sr && sr->detail[0]) {
+            char det[76];
+            strncpy(det, sr->detail, 75); det[75] = '\0';
+            Font_DrawStringCentered(320, 368, det, 0.65f, 0.78f, 0.9f, 1.0f);
+        }
+        Font_DrawStringCentered(320, 424, "Press ENTER, SPACE, or ESC to return to YouTube Menu", 0.8f, 0.85f, 0.95f, 1.0f);
+        return;
+    }
     if (ZeroMs_InProgress()) { ZeroMs_ResultRender(); return; }
     if (g_exceedSongIds) {
         if (g_game.bgaPicCount <= 0) return;

@@ -117,6 +117,7 @@ typedef enum {
     STATE_IR              = 0x94, /* Exceed: CInternetRanking — BGA\IR.DAT + AUDIO\IR.AUD (src/ir.c) */
     STATE_NAMEINPUT       = 0x95, /* Exceed: CNameInput — BGA\085.DAT (src/nameinput.c) */
     STATE_STATION         = 0x96, /* Exceed2: CStation — BGA\STATION.DAT (src/station.c) */
+    STATE_YOUTUBE_MENU    = 0x97, /* YouTube mode: video URL loader & step-source picker (src/youtube.c) */
     STATE_EXIT            = 0xFF,
 } GameState;
 

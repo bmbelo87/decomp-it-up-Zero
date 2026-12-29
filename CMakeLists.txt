@@ -182,6 +182,8 @@ add_executable(Pumpy
     src/zero_dog.c
     src/step.c
     src/song.c
+    src/yt_steps.c
+    src/youtube.c
     src/zlibinflate.c
     # src/xbrz.c        # UPSCALE (xBRZ) das texturas — DESATIVADO (30/09/2026)
     ${PLATFORM_SOURCES}
