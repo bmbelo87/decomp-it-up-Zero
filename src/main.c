@@ -817,8 +817,16 @@ void Game_Render(void) {
     /* Keep a missing-assets run visibly diagnosable instead of presenting a
      * featureless black window. Normal game rendering is unchanged once the
      * BGA/song assets have loaded. */
-    bool missingAssets = (g_game.songDB.songCount == 0 && !YT_MenuIsActive() && !YT_IsSessionActive());
+    bool noBootAssets = ((g_game.state == STATE_LOGO_ENTER ||
+                          g_game.state == STATE_LOGO_UPDATE ||
+                          g_game.state == STATE_LOGO_SKIP ||
+                          g_game.state == STATE_INTRO ||
+                          g_game.state == STATE_CREDIT ||
+                          g_game.state == STATE_HIGHSCORE) &&
+                         g_game.bgaPicCount == 0 && !Movie_IsOpen());
+    bool missingAssets = ((g_game.songDB.songCount == 0 || noBootAssets) && !YT_MenuIsActive() && !YT_IsSessionActive());
     if (missingAssets) {
+        Font_Init();
         glDisable(GL_TEXTURE_2D);
         glColor4f(0.035f, 0.055f, 0.09f, 1.0f);
         glBegin(GL_QUADS);

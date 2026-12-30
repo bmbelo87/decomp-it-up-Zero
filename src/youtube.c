@@ -508,6 +508,11 @@ static void refreshEntryFlags(YTEntry* e) {
         snprintf(path, sizeof(path), "%s/YOUTUBE/cache/%s/audio.wav",
                  g_game.currentDirectory, e->videoId);
         e->cached = yt_file_exists(path);
+        if (!e->cached) {
+            snprintf(path, sizeof(path), "%s/YOUTUBE/cache/%s/video.mp4",
+                     g_game.currentDirectory, e->videoId);
+            e->cached = yt_file_exists(path);
+        }
     }
     e->hasLocalStep = YTSteps_FindLocalFile(g_game.currentDirectory, e->videoId,
                                             e->title, e->stepPath, path, sizeof(path));
@@ -751,7 +756,7 @@ static int SDLCALL ytLoadWorker(void* userdata) {
     bool haveVideo = yt_file_exists(videoPath);
 
     /* Download metadata + video if missing */
-    if (!haveAudio || !haveVideo) {
+    if (!haveVideo) {
         if (!YT_HasYtDlp()) {
             if (!haveAudio) {
                 finishLoadFail("yt-dlp not found. Install yt-dlp & ffmpeg (or place in YOUTUBE/tools/).");

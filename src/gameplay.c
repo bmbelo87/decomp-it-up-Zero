@@ -2092,18 +2092,21 @@ static void processAutoplay(void)
             g_judgeFrame[p] = 25; g_exJudgeCnt[p] = 0; /* 0x40dd9a (era 40) */
             g_judgeDisplayCombo[p] = ++g_game.stats.combo[p];
             g_game.stats.missCombo[p] = 0;
+            g_game.stats.perfectCount[p]++;
             g_game.stats.score[p] += 1000;
             if (g_game.stats.combo[p] > 3)
                 g_game.stats.score[p] += 1000;
             if (g_game.stats.combo[p] > g_game.stats.maxCombo[p])
                 g_game.stats.maxCombo[p] = g_game.stats.combo[p];
+            applyLife(p, JT_PERFECT);
 
             for (int panel = 0; panel < panCount; panel++)
             {
                 uint8_t val = isHD ? getNoteHD(&g_chart->rows[hitRows[i]], panel) : (dnAP ? getDNPanelValue(&g_chart->rows[hitRows[i]], panel) : getPanelValue(&g_chart->rows[hitRows[i]], panel, p));
-                if (val == NT_HOLD_H)
+                if (val == NT_HOLD_H) {
                     g_holdRows[p][panel] = hitRows[i];
                     holdOpenDbg("auto", p, panel, hitRows[i]);
+                }
                 if (val)
                     g_lastPerfectRow[p][panel] = hitRows[i];
             }
