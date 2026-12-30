@@ -164,6 +164,37 @@ included — you must provide your own copy of the Pump It Up Zero data files.
 - PERFECT +1000, GREAT +500 (each +1000 more with combo ≥ 4), GOOD +100, BAD −700, MISS −1000
 - Grade: S ≥ 1.0 with no MISS, A ≥ 0.95, B ≥ 0.90, C ≥ 0.85, D ≥ 0.75, else F
 
+## YouTube Mode
+
+Play any YouTube video inside ZeroReconstructed (with or without original arcade assets).
+
+### Requirements
+
+Place [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) and [`ffmpeg`](https://ffmpeg.org/) on your `PATH`, or put the executables inside `YOUTUBE/tools/`.
+
+### Opening YouTube Mode
+
+- Press **`F9`** from any screen (including the `ASSETS NOT FOUND` screen when running standalone).
+- Debug console:
+  - `/ytmenu` — open the YouTube picker
+  - `/yt <url|id> [-n|-h|-c|-d|-nm] [1-4]` — load & play a video directly (step source defaults to `1`)
+- Command line:
+  - `./Pumpy --youtube "<url|id>" --mode hard --step-source 1`
+
+### Step Sources (selectable per video, default `1`)
+
+1. **`AUTO` (Default)** — uses a matching local step file (`.stx`, `.ssc`, `.sm`, `.ucs`) if present; otherwise auto-generates 5-panel Pump It Up charts from the video's audio.
+2. **`AUDIO GEN`** — always auto-generates playable `NORMAL`, `HARD`, `CRAZY`, `DOUBLE`, and `NIGHTMARE` charts from the video's audio (pure C BPM/beat/onset DSP).
+3. **`LOCAL FILE`** — requires a matching local step file (`.stx`, `.ssc`, `.sm`, `.ucs`).
+4. **`ZERO MAP`** — matches the YouTube video title/ID to an original Pump It Up Zero `.STX` chart (`STEP/<ID>.STX` or `STEP.DAT`), with custom overrides in `YOUTUBE/zero_map.txt`.
+
+### Directory Layout
+
+- `YOUTUBE/playlist.txt` — optional playlist (`URL_OR_ID | Optional Title | Optional Step Source 1-4 | Optional Step Path or Hex Zero ID`)
+- `YOUTUBE/zero_map.txt` — optional mapping (`<video_id or title substring> = <hex Zero song ID>`)
+- `YOUTUBE/steps/` — local step files named `<video_id>.{stx,ssc,sm,ucs}` or `<sanitized_title>.{stx,ssc,sm,ucs}`
+- `YOUTUBE/cache/<video_id>/` — cached `video.mp4`, `audio.wav` (44.1 kHz stereo PCM), `meta.txt`, and optional `steps.{stx,ssc,sm,ucs}`
+
 ## License
 
 This project is for educational and research purposes only. It is not affiliated with or

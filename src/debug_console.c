@@ -38,6 +38,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "movie.h"
+#include "youtube.h"
 
 #define DC_INPUT_MAX    0x4f   /* 79 — limite de digitação do original */
 #define DC_OUT_LINES    10
@@ -132,6 +133,8 @@ static void dcCmdHelp(void)
     Debug_PrintString(" /play step mode(-n, -h, -d, -c, -hd, -dv) [mp3name] - for step test");
     Debug_PrintString(" /autoplay - Automatic step push");
     Debug_PrintString(" /skin N - skin de notas 0..7 (extra)");
+    Debug_PrintString(" /ytmenu - open YouTube video picker (F9)");
+    Debug_PrintString(" /yt <url|id> [mode] [1-4] - play YouTube video & steps");
     Debug_PrintString(" /history - to get history");
     Debug_PrintString(" /credit - Freevolt Team");
     Debug_PrintString(" /help - to get help");
@@ -293,6 +296,39 @@ static void dcCmdRun(void)
  * Os nomes e a ordem são os do binário. */
 typedef struct { const char* name; void (*fn)(void); } DCCommand;
 
+static void dcCmdYtMenu(void)
+{
+    if (Debug_ConsoleIsActive()) Debug_ConsoleToggle();
+    if (g_game.state != STATE_YOUTUBE_MENU) YT_SetReturnState((int)g_game.state);
+    YT_MenuEnter();
+}
+
+static void dcCmdYt(void)
+{
+    if (g_dcArgc < 2) {
+        Debug_PrintString("Usage: /yt <url|id> [-n|-h|-c|-d|-nm] [1-4]");
+        Debug_PrintString("  1=AUTO(default) 2=AUDIO_GEN 3=LOCAL_FILE 4=ZERO_MAP");
+        return;
+    }
+    const char* modeName = "HARD";
+    YTStepSource src = YT_STEP_AUTO_BEST;
+    for (int i = 2; i < g_dcArgc; i++) {
+        if (_stricmp(g_dcArgv[i], "-n") == 0 || _stricmp(g_dcArgv[i], "normal") == 0) modeName = "NORMAL";
+        else if (_stricmp(g_dcArgv[i], "-h") == 0 || _stricmp(g_dcArgv[i], "hard") == 0) modeName = "HARD";
+        else if (_stricmp(g_dcArgv[i], "-c") == 0 || _stricmp(g_dcArgv[i], "crazy") == 0) modeName = "CRAZY";
+        else if (_stricmp(g_dcArgv[i], "-d") == 0 || _stricmp(g_dcArgv[i], "double") == 0) modeName = "DOUBLE";
+        else if (_stricmp(g_dcArgv[i], "-nm") == 0 || _stricmp(g_dcArgv[i], "nightmare") == 0) modeName = "NIGHTMARE";
+        else if (g_dcArgv[i][0] >= '1' && g_dcArgv[i][0] <= '4' && g_dcArgv[i][1] == '\0')
+            src = (YTStepSource)(g_dcArgv[i][0] - '1');
+    }
+    YT_SetDefaultStepSource(src);
+    if (Debug_ConsoleIsActive()) Debug_ConsoleToggle();
+    if (g_game.state != STATE_YOUTUBE_MENU) YT_SetReturnState((int)g_game.state);
+    YT_MenuEnter();
+    YT_StartUrl(g_dcArgv[1], modeName, src, NULL, 0);
+    Debug_PrintString("yt: loading %s (%s, src=%d)", g_dcArgv[1], modeName, (int)src + 1);
+}
+
 static const DCCommand g_dcCommands[] = {
     { "run",       dcCmdRun      },
     { "/play",     dcCmdRun      },
@@ -310,6 +346,8 @@ static const DCCommand g_dcCommands[] = {
     { "/testmode2", dcCmdTestmode  },
     { "/coin",      dcCmdAddCredit }, /* extra deste projeto, não existe no original */
     { "/skin",      dcCmdSkin      }, /* extra deste projeto: BGA/SKIN0N.DAT */
+    { "/yt",        dcCmdYt        },
+    { "/ytmenu",    dcCmdYtMenu    },
     { NULL, NULL }
 };
 
@@ -488,6 +526,8 @@ static const DCCommand g_exCommands[] = {
     { "/runproc",        exCmdRunProc        },
     { "/play",           exCmdPlay           },
     { "/set",            exCmdSet            },
+    { "/yt",             dcCmdYt             },
+    { "/ytmenu",         dcCmdYtMenu         },
     { NULL, NULL }
 };
 

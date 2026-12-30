@@ -3,7 +3,10 @@
 #include "testbga.h"
 #include "movie.h"
 #include "vsl.h"
+#include "youtube.h"
 #include <SDL.h>
+
+extern double Gameplay_GetSongTime(void);
 
 extern bool Window_Create(HINSTANCE hInstance, int width, int height, bool fullscreen);
 extern void Window_Destroy(void);
@@ -267,6 +270,8 @@ void Game_Init(HINSTANCE hInstance) {
         Log_Print("WARNING: Failed to load song database from '%s'\n", cfgPath);
     }
 
+    YT_Init();
+
     /* Zero: sem R_WARN, abre direto o LOGO (BGA\81.DAT) */
     Game_ChangeState(STATE_LOGO_ENTER);
     /* era (Exceed2): Game_ChangeState(STATE_WARNING_INIT); */
@@ -274,6 +279,7 @@ void Game_Init(HINSTANCE hInstance) {
 }
 
 void Game_Shutdown(void) {
+    YT_Shutdown();
     Audio_Shutdown();
     BGM_Shutdown();
     Font_Shutdown();
@@ -285,21 +291,37 @@ void Game_Shutdown(void) {
 void Game_Update(float dt) {
     Input_Update();
     BGM_Update();   /* reinicia a faixa quando ela está em loop (ver audio.c) */
+    if (YT_HasPendingCliLaunch()) {
+        YT_RunPendingCliLaunch();
+    }
     if (Input_IsKeyHit(VK_F11)) g_game.showDebug = !g_game.showDebug;
 
     /* Crase abre/fecha o console de debug (0x29 no original) */
     if (Input_IsKeyHit(VK_OEM_3)) Debug_ConsoleToggle();
 
+    /* F9 opens/returns to the YouTube video picker from any screen (works with or without arcade assets). */
+    if (Input_IsKeyHit(VK_F9) && !Debug_ConsoleIsActive() && !YT_MenuIsActive()) {
+        if (g_game.state == STATE_GAMEPLAY || g_game.state == STATE_GAME_INIT) {
+            Gameplay_Exit();
+            YT_EndSession();
+        }
+        if (g_game.state != STATE_YOUTUBE_MENU)
+            YT_SetReturnState((int)g_game.state);
+        YT_MenuEnter();
+        memcpy(g_game.input.prevKeys, g_game.input.keys, sizeof(g_game.input.keys));
+        return;
+    }
+
     /* Com o console aberto o jogo não enxerga teclado nem pad — as teclas são
      * entregues ao console pelo WndProc. O resto do update segue rodando para
      * as animações não congelarem. */
-    if (Debug_ConsoleIsActive()) {
+    if (Debug_ConsoleIsActive() || YT_MenuIsActive()) {
         memset(g_game.input.keys, 0, sizeof(g_game.input.keys));
         memset(g_game.input.padState, 0, sizeof(g_game.input.padState));
     }
 
     /* Alt+F4: encerra o jogo imediatamente de qualquer tela */
-    if (Input_IsKeyHit(VK_F4) && Input_IsKeyDown(VK_MENU))
+    if (!YT_MenuIsActive() && Input_IsKeyHit(VK_F4) && Input_IsKeyDown(VK_MENU))
         Window_RequestQuit();
 
     /* Alt+Enter: alterna janela / tela cheia exclusiva de qualquer tela. A função
@@ -316,13 +338,13 @@ void Game_Update(float dt) {
      * Fora do SETUP MENU o SERVICE dá crédito de cortesia (type 3, o mesmo que
      * incrementa g_nServiceTotal no original); dentro dele vira SELECT e o
      * I/O TEST lê as teclas por conta própria. */
-    if (g_game.state != STATE_SERVICE_MENU) {
+    if (g_game.state != STATE_SERVICE_MENU && !YT_MenuIsActive()) {
         if (Input_IsKeyHit(VK_F4)) Arcade_ProcessCoin(1);  /* COIN1   */
         if (Input_IsKeyHit(VK_F5)) Arcade_ProcessCoin(2);  /* COIN2   */
         if (Input_IsKeyHit(VK_F2)) Arcade_ProcessCoin(3);  /* SERVICE */
     }
 
-    if (Input_IsKeyHit(VK_F1) && g_game.state != STATE_SERVICE_MENU) {
+    if (Input_IsKeyHit(VK_F1) && g_game.state != STATE_SERVICE_MENU && !YT_MenuIsActive()) {
         ServiceMenu_Enter();
         /* Consome a borda do F1 antes de sair: este return pula o
          * memcpy(prevKeys, keys) do fim de Game_Update, e sem isso o mesmo
@@ -331,7 +353,7 @@ void Game_Update(float dt) {
         return;
     }
 
-    if (Input_IsKeyHit(VK_ESCAPE)) {
+    if (Input_IsKeyHit(VK_ESCAPE) && !YT_MenuIsActive()) {
         GameState s = g_game.state;
         /* Consome a borda do ESC (mesmo motivo do F1 acima): os returns abaixo
          * pulam o memcpy do fim de Game_Update e o ESC seria lido de novo no
@@ -366,6 +388,13 @@ void Game_Update(float dt) {
         /* SongSelect_ResetCreditIndices(); */   /* DESATIVADO (Select do Prex3) */
 
         if (s == STATE_GAMEPLAY || s == STATE_GAME_INIT) {
+            if (YT_IsSessionActive()) {
+                Gameplay_Exit();
+                YT_EndSession();
+                Resource_ClearBGA();
+                YT_MenuEnter();
+                return;
+            }
             Game_ResetAllCheats(); /* ESC durante gameplay: zera todos os cheats */
             Resource_ClearBGA();
             Game_ChangeState(STATE_CREDIT);
@@ -448,6 +477,9 @@ void Game_Update(float dt) {
     case STATE_STATION:
         Station_Update(dt);
         break;
+    case STATE_YOUTUBE_MENU:
+        YT_MenuUpdate(dt);
+        break;
     case STATE_MENU_ENTER:
     case STATE_MENU_INPUT:
         /* Gamestate_UpdateMenu(dt); */   /* DESATIVADO (menu do Prex3) */
@@ -461,7 +493,8 @@ void Game_Update(float dt) {
         Loading_Update(dt);
         break;
     case STATE_GAMEPLAY:
-        if (Movie_IsOpen()) Movie_Update(dt);   /* BGA\%s.MOV da música */
+        if (YT_VideoIsOpen()) YT_VideoUpdate(Gameplay_GetSongTime());
+        else if (Movie_IsOpen()) Movie_Update(dt);   /* BGA\%s.MOV da música */
         Gameplay_Update(dt);
         break;
     case STATE_DANCE_GRADE_ENTER:
@@ -784,8 +817,16 @@ void Game_Render(void) {
     /* Keep a missing-assets run visibly diagnosable instead of presenting a
      * featureless black window. Normal game rendering is unchanged once the
      * BGA/song assets have loaded. */
-    bool missingAssets = (g_game.songDB.songCount == 0);
+    bool noBootAssets = ((g_game.state == STATE_LOGO_ENTER ||
+                          g_game.state == STATE_LOGO_UPDATE ||
+                          g_game.state == STATE_LOGO_SKIP ||
+                          g_game.state == STATE_INTRO ||
+                          g_game.state == STATE_CREDIT ||
+                          g_game.state == STATE_HIGHSCORE) &&
+                         g_game.bgaPicCount == 0 && !Movie_IsOpen());
+    bool missingAssets = ((g_game.songDB.songCount == 0 || noBootAssets) && !YT_MenuIsActive() && !YT_IsSessionActive());
     if (missingAssets) {
+        Font_Init();
         glDisable(GL_TEXTURE_2D);
         glColor4f(0.035f, 0.055f, 0.09f, 1.0f);
         glBegin(GL_QUADS);
@@ -795,10 +836,11 @@ void Game_Render(void) {
         glVertex2f(0, 480);
         glEnd();
         glColor4f(1, 1, 1, 1);
-        Font_DrawStringCentered(320, 190, "PUMP IT UP", 1.0f, 0.85f, 0.1f, 1.0f);
-        Font_DrawStringCentered(320, 225, "ASSETS NOT FOUND", 1.0f, 1.0f, 1.0f, 1.0f);
-        Font_DrawStringCentered(320, 250, "Stage.cfg / BGA / AUDIO / WAVE", 0.7f, 0.8f, 0.9f, 1.0f);
-        Font_DrawStringCentered(320, 285, g_game.currentDirectory, 0.6f, 0.7f, 0.8f, 1.0f);
+        Font_DrawStringCentered(320, 180, "PUMP IT UP", 1.0f, 0.85f, 0.1f, 1.0f);
+        Font_DrawStringCentered(320, 215, "ASSETS NOT FOUND", 1.0f, 1.0f, 1.0f, 1.0f);
+        Font_DrawStringCentered(320, 240, "Stage.cfg / BGA / AUDIO / WAVE", 0.7f, 0.8f, 0.9f, 1.0f);
+        Font_DrawStringCentered(320, 278, "Press F9 to open YouTube Mode!", 0.4f, 1.0f, 0.6f, 1.0f);
+        Font_DrawStringCentered(320, 310, g_game.currentDirectory, 0.6f, 0.7f, 0.8f, 1.0f);
     }
 
     // No background fill for states that have full-screen BGA
@@ -860,6 +902,9 @@ void Game_Render(void) {
         case STATE_STATION:
             Station_Render();
             break;
+        case STATE_YOUTUBE_MENU:
+            YT_MenuRender();
+            break;
         case STATE_MENU_ENTER:
         case STATE_MENU_INPUT:
         case STATE_EXIT:
@@ -874,7 +919,9 @@ void Game_Render(void) {
         Loading_Render();
         break;
     case STATE_GAMEPLAY:
-        if (Movie_IsOpen() && !g_game.cmdTestBGA[0] && !g_game.cmdTestBGA[1])
+        if (YT_VideoIsOpen() && !g_game.cmdTestBGA[0] && !g_game.cmdTestBGA[1])
+            YT_VideoRender();
+        else if (Movie_IsOpen() && !g_game.cmdTestBGA[0] && !g_game.cmdTestBGA[1])
             Movie_Render();     /* fundo no lugar do .DAT; TestBGA (extra do port) substitui */
         Gameplay_Render();
         break;
@@ -1098,8 +1145,20 @@ void Game_MainLoop(void) {
 /* On Linux this is a plain main(); the original WinMain/SEH path only exists
  * on Windows. */
 int main(int argc, char** argv) {
-    (void)argc;
-    (void)argv;
+    const char* ytUrl = NULL;
+    const char* ytMode = "HARD";
+    YTStepSource ytSource = YT_STEP_AUTO_BEST;
+    for (int i = 1; i < argc; i++) {
+        if ((strcmp(argv[i], "--youtube") == 0 || strcmp(argv[i], "--yt") == 0) && i + 1 < argc) {
+            ytUrl = argv[++i];
+        } else if (strcmp(argv[i], "--step-source") == 0 && i + 1 < argc) {
+            int s = atoi(argv[++i]);
+            if (s >= 1 && s <= YT_STEP_SOURCE_COUNT) ytSource = (YTStepSource)(s - 1);
+        } else if (strcmp(argv[i], "--mode") == 0 && i + 1 < argc) {
+            ytMode = argv[++i];
+        }
+    }
+    if (ytUrl) YT_SetCliLaunch(ytUrl, ytMode, ytSource);
 
     Game_Init(NULL);
     Game_MainLoop();

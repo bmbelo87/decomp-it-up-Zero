@@ -1,6 +1,7 @@
 #include "pumpy.h"
 #include "vsl.h"
 #include "bga.h"
+#include "youtube.h"
 
 #ifndef GL_BGR_EXT
 #define GL_BGR_EXT 0x80E0  /* dump de debug; alguns gl.h (Linux) so definem GL_BGR */
@@ -851,12 +852,17 @@ static bool loadChartForSong(int songId, int diffTier, const char* modeName)
     if (ZeroMs_StepName())
         snprintf(stxPath, sizeof(stxPath), "%s/STEP/%s.STX", g_game.currentDirectory, ZeroMs_StepName());
 
-    Log_Print("GP: loading '%s' (song %d, mode=%s)\n", stxPath, songId, modeName ? modeName : "?");
+    if (YT_TakeLoadedSong(&g_playSong)) {
+        Log_Print("GP: loaded YouTube step chart '%s' (mode=%s, charts=%d)\n",
+                  g_playSong.title, modeName ? modeName : "?", g_playSong.chartCount);
+    } else {
+        Log_Print("GP: loading '%s' (song %d, mode=%s)\n", stxPath, songId, modeName ? modeName : "?");
 
-    if (!Step_LoadSong(stxPath, &g_playSong))
-    {
-        Log_Print("GP: FAILED to load STX\n");
-        return false;
+        if (!Step_LoadSong(stxPath, &g_playSong))
+        {
+            Log_Print("GP: FAILED to load STX\n");
+            return false;
+        }
     }
 
     g_chartIdx = Step_SelectChart(modeName, 1);
@@ -2086,18 +2092,21 @@ static void processAutoplay(void)
             g_judgeFrame[p] = 25; g_exJudgeCnt[p] = 0; /* 0x40dd9a (era 40) */
             g_judgeDisplayCombo[p] = ++g_game.stats.combo[p];
             g_game.stats.missCombo[p] = 0;
+            g_game.stats.perfectCount[p]++;
             g_game.stats.score[p] += 1000;
             if (g_game.stats.combo[p] > 3)
                 g_game.stats.score[p] += 1000;
             if (g_game.stats.combo[p] > g_game.stats.maxCombo[p])
                 g_game.stats.maxCombo[p] = g_game.stats.combo[p];
+            applyLife(p, JT_PERFECT);
 
             for (int panel = 0; panel < panCount; panel++)
             {
                 uint8_t val = isHD ? getNoteHD(&g_chart->rows[hitRows[i]], panel) : (dnAP ? getDNPanelValue(&g_chart->rows[hitRows[i]], panel) : getPanelValue(&g_chart->rows[hitRows[i]], panel, p));
-                if (val == NT_HOLD_H)
+                if (val == NT_HOLD_H) {
                     g_holdRows[p][panel] = hitRows[i];
                     holdOpenDbg("auto", p, panel, hitRows[i]);
+                }
                 if (val)
                     g_lastPerfectRow[p][panel] = hitRows[i];
             }
@@ -2485,9 +2494,10 @@ void Gameplay_Start(int songId)
         Log_Print("GP: 00.BGA como BGA %d (v%d, %d cenas)\n", bi, g_game.bgaPics[bi].version, g_game.bgaPics[bi].sceneCount);
     }
 
-    SongMode* mode = &g_game.songDB.modes[g_game.selectedModeIndex];
+    const char* modeName = (g_game.selectedModeIndex >= 0 && g_game.selectedModeIndex < g_game.songDB.modeCount)
+        ? g_game.songDB.modes[g_game.selectedModeIndex].name : "HARD";
     int diffTier = g_game.selectedDifficulty;
-    loadChartForSong(songId, diffTier, mode->name);
+    loadChartForSong(songId, diffTier, modeName);
 
     /* 2P Single: duplicar half1 → half2 para que P2 veja os mesmos padrões de P1.
      * NUNCA fazer em DN/HD: esses modos já têm ambos os halves populados pelo chart
@@ -2524,6 +2534,11 @@ void Gameplay_Start(int songId)
     zeroJudgeReset();
     g_hasAudio = (BGM_GetDurationMs() > 0);
     Log_Print("Gameplay: started song %d (audio=%d, %u ms)\n", songId, (int)g_hasAudio, BGM_GetDurationMs());
+}
+
+double Gameplay_GetSongTime(void)
+{
+    return g_songTime;
 }
 
 /* Exceed (exceed.exe 0x409BC2..0x40A0CD): PERFECT e GREAT já batem com o
@@ -2573,6 +2588,7 @@ void Gameplay_DoubleToOwner(void)
 void Gameplay_Exit(void)
 {
     BGM_Stop();
+    YT_VideoClose();
 
     if (g_songLoaded)
     {
@@ -3474,6 +3490,39 @@ void Gameplay_Render(void)
                     float sh = (float)g_game.sprTiles[idx].srcH;
                     Sprite_DrawTileUV(idx, sx + sw / 2.0f, sy + sh / 2.0f, sw, sh, 1.0f);
                 }
+            } else if (sprReceptor < 0 && !g_game.cmdFreedom[p]) {
+                /* Standalone fallback receptors (e.g. YouTube mode without arcade assets) */
+                static const float k_rc[5][3] = {
+                    { 0.22f, 0.52f, 0.96f }, { 0.92f, 0.28f, 0.28f },
+                    { 0.98f, 0.85f, 0.18f }, { 0.92f, 0.28f, 0.28f }, { 0.22f, 0.52f, 0.96f }
+                };
+                float rcy = 480.0f - (float)(receptorY + 57 / 2);
+                glDisable(GL_TEXTURE_2D);
+                glEnable(GL_BLEND);
+                glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                for (int pan = 0; pan < panelCount; pan++) {
+                    int col = isDoubleOrNightmare ? (pan % 5) : pan;
+                    if (isHalfDouble) col = (pan == 0 || pan == 5) ? 2 : (pan == 1) ? 3 : (pan == 2) ? 4 : (pan == 3) ? 0 : 1;
+                    float cx = posX[pan] + 24.0f;
+                    bool pressed = (g_p1FlashTimer[p][pan] > 0) || Input_IsPadDown(p, (PadButton)(col == 0 ? PAD_DL : col == 1 ? PAD_UL : col == 2 ? PAD_C : col == 3 ? PAD_UR : PAD_DR));
+                    float half = pressed ? 22.0f : 20.0f;
+                    glColor4f(k_rc[col][0], k_rc[col][1], k_rc[col][2], pressed ? 0.55f : 0.22f);
+                    glBegin(GL_QUADS);
+                    glVertex2f(cx, rcy + half);
+                    glVertex2f(cx + half, rcy);
+                    glVertex2f(cx, rcy - half);
+                    glVertex2f(cx - half, rcy);
+                    glEnd();
+                    glColor4f(k_rc[col][0], k_rc[col][1], k_rc[col][2], pressed ? 1.0f : 0.85f);
+                    glBegin(GL_LINE_LOOP);
+                    glVertex2f(cx, rcy + half);
+                    glVertex2f(cx + half, rcy);
+                    glVertex2f(cx, rcy - half);
+                    glVertex2f(cx - half, rcy);
+                    glEnd();
+                }
+                glColor4f(1, 1, 1, 1);
+                glEnable(GL_TEXTURE_2D);
             }
             // 02.SPR — Receptor com brilho (pisca com BPM)
             // Freedom: oculta junto com 01.SPR
@@ -3653,7 +3702,48 @@ void Gameplay_Render(void)
         bool exHeldHead[MAX_PANELS] = { false };
         float exHeadY[MAX_PANELS] = { 0 };   /* Y da cabeça do hold redesenhada (Exceed) */
         // Pass 0: Hold bodies (esticados entre runs de NT_HOLD_B)
-        if (g_fontArrowETC >= 0 && !g_zeroSkinArrows) {
+        if (!g_zeroSkinArrows && g_fontArrow542 < 0 && g_fontArrowETC < 0 && !g_game.cmdNonStep[p]) {
+            static const float k_hc[5][3] = {
+                { 0.22f, 0.52f, 0.96f }, { 0.92f, 0.28f, 0.28f },
+                { 0.98f, 0.85f, 0.18f }, { 0.92f, 0.28f, 0.28f }, { 0.22f, 0.52f, 0.96f }
+            };
+            glDisable(GL_TEXTURE_2D);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            for (int panel = 0; panel < panelCount; panel++) {
+                int arrowIdx = isDoubleOrNightmare ? (panel % 5) : panel;
+                for (int ri = startRow; ri <= endRow; ri++) {
+                    uint8_t val = isHalfDouble ? getNoteHD(&g_chart->rows[ri], panel) : (isDoubleOrNightmare ? getDNPanelValue(&g_chart->rows[ri], panel) : getPanelValue(&g_chart->rows[ri], panel, p));
+                    if (val != NT_HOLD_B) continue;
+                    int endRi = ri + 1;
+                    while (endRi < (int)g_chart->rowCount) {
+                        uint8_t nv = isHalfDouble ? getNoteHD(&g_chart->rows[endRi], panel) : (isDoubleOrNightmare ? getDNPanelValue(&g_chart->rows[endRi], panel) : getPanelValue(&g_chart->rows[endRi], panel, p));
+                        if (nv != NT_HOLD_B) break;
+                        endRi++;
+                    }
+                    float vri = (ri < g_visualRowCount && g_visualRow) ? (float)g_visualRow[ri] : (float)ri;
+                    float vendRi = (endRi < g_visualRowCount && g_visualRow) ? (float)g_visualRow[endRi] : (float)endRi;
+                    float y1 = (float)(receptorY + rh2 / 2 + (vri - visualScrollRow) * pPixelsPerRow);
+                    float y2 = (float)(receptorY + rh2 / 2 + (vendRi - visualScrollRow) * pPixelsPerRow);
+                    if (y2 < y1) { float t = y1; y1 = y2; y2 = t; }
+                    if (g_holdRows[p][panel] >= 0 && g_holdRows[p][panel] < ri && y1 < (float)(receptorY + rh2 / 2))
+                        y1 = (float)(receptorY + rh2 / 2);
+                    float cx = posX[panel] + 24.0f;
+                    float topY = 480.0f - y1;
+                    float botY = 480.0f - y2;
+                    glColor4f(k_hc[arrowIdx][0], k_hc[arrowIdx][1], k_hc[arrowIdx][2], 0.55f);
+                    glBegin(GL_QUADS);
+                    glVertex2f(cx - 10.0f, botY);
+                    glVertex2f(cx + 10.0f, botY);
+                    glVertex2f(cx + 10.0f, topY);
+                    glVertex2f(cx - 10.0f, topY);
+                    glEnd();
+                    ri = endRi - 1;
+                }
+            }
+            glColor4f(1, 1, 1, 1);
+            glEnable(GL_TEXTURE_2D);
+        } else if (g_fontArrowETC >= 0 && !g_zeroSkinArrows) {
             for (int panel = 0; panel < panelCount; panel++)
             {
                 int arrowIdx = isDoubleOrNightmare ? (panel % 5) : panel;
@@ -3998,6 +4088,40 @@ void Gameplay_Render(void)
                                           y - g_skinOffY, ssw, ssh, noteAlpha);   /* Zero [0x0862825c] */
                     } else
                     Sprite_DrawTileUV(aidx, posX[panel] + sw / 2.0f + XM_DXP(panel, y), y, sw, sh, noteAlpha);
+                } else if (arrowSpr < 0 && !g_game.cmdNonStep[p]) {
+                    /* Standalone fallback arrows (YouTube mode without arcade assets) */
+                    static const float k_ac[5][3] = {
+                        { 0.25f, 0.58f, 1.00f }, { 0.96f, 0.30f, 0.30f },
+                        { 1.00f, 0.88f, 0.20f }, { 0.96f, 0.30f, 0.30f }, { 0.25f, 0.58f, 1.00f }
+                    };
+                    static const char* const k_dir[5] = { "DL", "UL", "C", "UR", "DR" };
+                    float noteAlpha = 1.0f;
+                    if (g_game.cmdVanish[p])
+                        noteAlpha = vanishAlpha(y - (float)(receptorY + rh2 / 2));
+                    float cx = posX[panel] + 24.0f + XM_DXP(panel, y);
+                    float cy = 480.0f - y;
+                    float sz = (val == NT_HOLD_H) ? 21.0f : 19.0f;
+                    int cg = (arrowGroup >= 0 && arrowGroup < 5) ? arrowGroup : 2;
+                    glDisable(GL_TEXTURE_2D);
+                    glEnable(GL_BLEND);
+                    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                    glColor4f(k_ac[cg][0], k_ac[cg][1], k_ac[cg][2], noteAlpha * 0.92f);
+                    glBegin(GL_QUADS);
+                    glVertex2f(cx, cy + sz);
+                    glVertex2f(cx + sz, cy);
+                    glVertex2f(cx, cy - sz);
+                    glVertex2f(cx - sz, cy);
+                    glEnd();
+                    glColor4f(1.0f, 1.0f, 1.0f, noteAlpha);
+                    glBegin(GL_LINE_LOOP);
+                    glVertex2f(cx, cy + sz);
+                    glVertex2f(cx + sz, cy);
+                    glVertex2f(cx, cy - sz);
+                    glVertex2f(cx - sz, cy);
+                    glEnd();
+                    glEnable(GL_TEXTURE_2D);
+                    Font_Init();
+                    Font_DrawStringCentered((int)cx, (int)y - 8, k_dir[cg], 0.05f, 0.05f, 0.05f, noteAlpha);
                 }
             }
         }
@@ -4905,6 +5029,47 @@ void Gameplay_Render(void)
                                1.0f, 1.0f, 0.2f, 1.0f);
             }
         }
+    }
+
+    if (g_exJudgeBga < 0 && g_fontArrow542 < 0) {
+        Font_Init();
+        for (int p = pRend0; p < pRend1; p++) {
+            float cx = isDoubleOrNightmare || isHalfDouble ? 320.0f : (p == 1 ? 480.0f : 160.0f);
+            float lx = isDoubleOrNightmare || isHalfDouble ? 194.0f : (p == 1 ? 356.0f : 36.0f);
+            float pct = (float)g_game.stats.life[p] * LIFE_BAR_SCALE;
+            if (pct < 0.0f) pct = 0.0f;
+            if (pct > 1.0f) pct = 1.0f;
+            Render_Rect(lx, 18.0f, 252.0f, 12.0f, 20, 24, 38, 220);
+            Render_Rect(lx + 1.0f, 19.0f, 250.0f * pct, 10.0f,
+                        pct < 0.33f ? 240 : 60, pct < 0.33f ? 65 : 220, pct < 0.33f ? 65 : 140, 255);
+            Render_RectOutline(lx, 18.0f, 252.0f, 12.0f, 210, 215, 235, 240);
+
+            if (g_judgeDisplayTimer[p] > 0 && g_judgeDisplayType[p] >= JT_PERFECT && g_judgeDisplayType[p] <= JT_MISS) {
+                JudgeType jt = g_judgeDisplayType[p];
+                Font_DrawStringCenteredScaled((int)cx, 200, g_judgeNames[jt],
+                    g_judgeColors[jt][0], g_judgeColors[jt][1], g_judgeColors[jt][2], 1.0f, 2.0f);
+                int cv = (jt == JT_MISS) ? g_game.stats.missCombo[p] : (int)g_game.stats.combo[p];
+                if (cv >= 4) {
+                    char cb[24];
+                    snprintf(cb, sizeof(cb), "%d", cv);
+                    Font_DrawStringCenteredScaled((int)cx, 234, cb,
+                        jt == JT_MISS ? 1.0f : 1.0f, jt == JT_MISS ? 0.35f : 0.95f, jt == JT_MISS ? 0.35f : 0.4f, 1.0f, 2.2f);
+                    Font_DrawStringCentered((int)cx, 268, jt == JT_MISS ? "MISS" : "COMBO", 0.9f, 0.92f, 1.0f, 0.9f);
+                }
+            }
+            char sc[32];
+            snprintf(sc, sizeof(sc), "SCORE %u", g_game.stats.score[p]);
+            Font_DrawString((int)lx, 444, sc, 1.0f, 0.92f, 0.45f, 1.0f);
+        }
+    }
+
+    if (YT_IsSessionActive()) {
+        Font_Init();
+        char ytLine[96];
+        snprintf(ytLine, sizeof(ytLine), "%.42s  %s", YT_GetSessionTitle(), YT_GetSessionStepBadge());
+        Render_Rect(0, 460, 640, 20, 10, 12, 22, 185);
+        Font_DrawString(10, 462, ytLine, 0.85f, 0.92f, 1.0f, 1.0f);
+        Font_DrawString(480, 462, "F8:Auto ESC:Menu", 0.65f, 0.78f, 0.9f, 1.0f);
     }
 }
 
